@@ -47,7 +47,7 @@ def _build_prompt(normalised: str, ticket: Ticket) -> str:
 
 
 def _parse_gaps(reply: str, normalised: str, ticket: Ticket) -> list[Gap]:
-    """Parse and validate an llm reply into a list of gaps."""
+    """Parse an llm reply into gaps, dropping any single gap that breaks a rule."""
     try:
         data: Any = json.loads(reply)
     except (json.JSONDecodeError, TypeError):
@@ -59,13 +59,14 @@ def _parse_gaps(reply: str, normalised: str, ticket: Ticket) -> list[Gap]:
     if not isinstance(raw_gaps, list) or len(raw_gaps) > MAX_GAPS:
         raise ValueError(_INVALID_REPLY)
 
-    return [_build_gap(item, normalised, ticket) for item in raw_gaps]
+    gaps = [_build_gap(item, normalised, ticket) for item in raw_gaps]
+    return [gap for gap in gaps if gap is not None]
 
 
-def _build_gap(item: Any, normalised: str, ticket: Ticket) -> Gap:
-    """Validate one raw gap object and turn it into a Gap."""
+def _build_gap(item: Any, normalised: str, ticket: Ticket) -> Gap | None:
+    """Validate one raw gap object; return None if it breaks a rule."""
     if not isinstance(item, dict):
-        raise ValueError(_INVALID_REPLY)
+        return None
 
     kind = item.get("kind")
     source_phrase = item.get("source_phrase")
@@ -73,17 +74,17 @@ def _build_gap(item: Any, normalised: str, ticket: Ticket) -> Gap:
     note = item.get("note")
 
     if not _is_filled_text(kind) or not _is_filled_text(source_phrase):
-        raise ValueError(_INVALID_REPLY)
+        return None
     if not _is_filled_text(note) or not isinstance(requirement, str):
-        raise ValueError(_INVALID_REPLY)
+        return None
     if kind not in (KIND_ASSUMED, KIND_UNCLEAR):
-        raise ValueError(_INVALID_REPLY)
+        return None
     if source_phrase not in normalised:
-        raise ValueError(_INVALID_REPLY)
+        return None
     if kind == KIND_ASSUMED and requirement not in ticket.acceptance_criteria:
-        raise ValueError(_INVALID_REPLY)
+        return None
     if kind == KIND_UNCLEAR and requirement != "":
-        raise ValueError(_INVALID_REPLY)
+        return None
 
     return Gap(kind=kind, source_phrase=source_phrase, requirement=requirement, note=note)
 

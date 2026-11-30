@@ -1,4 +1,4 @@
-"""Tests for the flag gaps step (specs/flag_gaps/SPEC.md)."""
+"""Tests for the flag gaps step (specs/flag_gaps/SPEC.md + CHANGE-007.md)."""
 
 from typing import Callable
 
@@ -122,142 +122,48 @@ def test_sends_the_spec_instruction_with_request_and_ticket() -> None:
     assert prompts == [EXPECTED_PROMPT]
 
 
-# --- Assumed / unclear requirement rules ---------------------------------
+# --- Invalid single gaps are dropped (CHANGE-007) -------------------------
+
+_VALID_GAP = (
+    '{"kind": "unclear", "source_phrase": "بسرعة", '
+    '"requirement": "", "note": "No lifetime or deadline is given."}'
+)
+
+_INVALID_GAPS = {
+    "assumed_requirement_not_in_ticket": '{"kind": "assumed", "source_phrase": "بسرعة", "requirement": "The reset link stays valid for 10 minutes.", "note": "Guessed."}',
+    "unclear_with_requirement": '{"kind": "unclear", "source_phrase": "بسرعة", "requirement": "The reset link stays valid for 30 minutes.", "note": "Should be empty."}',
+    "source_phrase_not_in_request": '{"kind": "unclear", "source_phrase": "بشكل جميل", "requirement": "", "note": "Not in request."}',
+    "mangled_source_phrase": '{"kind": "unclear", "source_phrase": "ابياتراجع كلمة السر", "requirement": "", "note": "Mangled copy."}',
+    "empty_source_phrase": '{"kind": "unclear", "source_phrase": "", "requirement": "", "note": "Nothing."}',
+    "unknown_kind": '{"kind": "guess", "source_phrase": "بسرعة", "requirement": "", "note": "Wrong kind."}',
+    "missing_note": '{"kind": "unclear", "source_phrase": "بسرعة", "requirement": ""}',
+    "empty_note": '{"kind": "unclear", "source_phrase": "بسرعة", "requirement": "", "note": ""}',
+    "not_an_object": '"بسرعة"',
+}
 
 
-def test_assumed_requirement_not_in_ticket_raises() -> None:
-    """An assumed gap must point at one of the ticket's criteria."""
-    reply = """{
-      "gaps": [
-        {
-          "kind": "assumed",
-          "source_phrase": "بسرعة",
-          "requirement": "The reset link stays valid for 10 minutes.",
-          "note": "Guessed a shorter lifetime."
-        }
-      ]
-    }"""
-    with pytest.raises(ValueError) as excinfo:
-        flag_gaps(REQUEST, TICKET, _fake_llm(reply))
-    assert str(excinfo.value) == "invalid llm reply"
+@pytest.mark.parametrize("bad_gap", list(_INVALID_GAPS.values()), ids=list(_INVALID_GAPS))
+def test_invalid_gap_alone_is_dropped(bad_gap: str) -> None:
+    """A single invalid gap is dropped, leaving an empty list."""
+    reply = '{"gaps": [' + bad_gap + "]}"
+    assert flag_gaps(REQUEST, TICKET, _fake_llm(reply)) == []
 
 
-def test_unclear_with_requirement_raises() -> None:
-    """An unclear gap must leave the requirement empty."""
-    reply = """{
-      "gaps": [
-        {
-          "kind": "unclear",
-          "source_phrase": "بسرعة",
-          "requirement": "The reset link stays valid for 30 minutes.",
-          "note": "Should have been left empty."
-        }
-      ]
-    }"""
-    with pytest.raises(ValueError) as excinfo:
-        flag_gaps(REQUEST, TICKET, _fake_llm(reply))
-    assert str(excinfo.value) == "invalid llm reply"
+@pytest.mark.parametrize("bad_gap", list(_INVALID_GAPS.values()), ids=list(_INVALID_GAPS))
+def test_invalid_gap_dropped_valid_gap_kept(bad_gap: str) -> None:
+    """An invalid gap is dropped and the valid gap next to it is kept."""
+    reply = '{"gaps": [' + bad_gap + ", " + _VALID_GAP + "]}"
+    assert flag_gaps(REQUEST, TICKET, _fake_llm(reply)) == [
+        Gap(
+            kind="unclear",
+            source_phrase="بسرعة",
+            requirement="",
+            note="No lifetime or deadline is given.",
+        )
+    ]
 
 
-# --- Source phrase rules -------------------------------------------------
-
-
-def test_source_phrase_not_in_request_raises() -> None:
-    """A phrase that is not in the request is rejected."""
-    reply = """{
-      "gaps": [
-        {
-          "kind": "unclear",
-          "source_phrase": "بشكل جميل",
-          "requirement": "",
-          "note": "Phrase is not in the request."
-        }
-      ]
-    }"""
-    with pytest.raises(ValueError) as excinfo:
-        flag_gaps(REQUEST, TICKET, _fake_llm(reply))
-    assert str(excinfo.value) == "invalid llm reply"
-
-
-def test_empty_source_phrase_raises() -> None:
-    """An empty source phrase is rejected."""
-    reply = """{
-      "gaps": [
-        {
-          "kind": "unclear",
-          "source_phrase": "",
-          "requirement": "",
-          "note": "Nothing to quote."
-        }
-      ]
-    }"""
-    with pytest.raises(ValueError) as excinfo:
-        flag_gaps(REQUEST, TICKET, _fake_llm(reply))
-    assert str(excinfo.value) == "invalid llm reply"
-
-
-# --- Kind and field rules ------------------------------------------------
-
-
-def test_unknown_kind_raises() -> None:
-    """A kind other than assumed or unclear is rejected."""
-    reply = """{
-      "gaps": [
-        {
-          "kind": "guess",
-          "source_phrase": "بسرعة",
-          "requirement": "",
-          "note": "Wrong kind."
-        }
-      ]
-    }"""
-    with pytest.raises(ValueError) as excinfo:
-        flag_gaps(REQUEST, TICKET, _fake_llm(reply))
-    assert str(excinfo.value) == "invalid llm reply"
-
-
-def test_missing_field_raises() -> None:
-    """A gap object without the note field is rejected."""
-    reply = """{
-      "gaps": [
-        {
-          "kind": "unclear",
-          "source_phrase": "بسرعة",
-          "requirement": ""
-        }
-      ]
-    }"""
-    with pytest.raises(ValueError) as excinfo:
-        flag_gaps(REQUEST, TICKET, _fake_llm(reply))
-    assert str(excinfo.value) == "invalid llm reply"
-
-
-def test_empty_note_raises() -> None:
-    """An empty note is rejected."""
-    reply = """{
-      "gaps": [
-        {
-          "kind": "unclear",
-          "source_phrase": "بسرعة",
-          "requirement": "",
-          "note": ""
-        }
-      ]
-    }"""
-    with pytest.raises(ValueError) as excinfo:
-        flag_gaps(REQUEST, TICKET, _fake_llm(reply))
-    assert str(excinfo.value) == "invalid llm reply"
-
-
-def test_gap_not_an_object_raises() -> None:
-    """A gap that is not a JSON object is rejected."""
-    reply = '{"gaps": ["بسرعة"]}'
-    with pytest.raises(ValueError) as excinfo:
-        flag_gaps(REQUEST, TICKET, _fake_llm(reply))
-    assert str(excinfo.value) == "invalid llm reply"
-
-
-# --- Invalid reply shapes ------------------------------------------------
+# --- Invalid reply shapes still raise --------------------------------------
 
 
 def test_invalid_json_raises() -> None:
