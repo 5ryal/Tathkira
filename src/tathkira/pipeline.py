@@ -18,11 +18,15 @@ class PipelineResult:
     gaps: list[Gap]
 
 
-def run_pipeline(text: str, llm: Callable[[str], str]) -> PipelineResult:
+def run_pipeline(
+    text: str,
+    llm: Callable[[str], str],
+    system_context: str | None = None,
+) -> PipelineResult:
     """Run normalise, draft and flag gaps on a request without saving anything."""
     request = normalise_request(text)
-    ticket = draft_ticket(request.normalised, llm)
-    gaps = flag_gaps(request.normalised, ticket, llm)
+    ticket = draft_ticket(request.normalised, llm, system_context)
+    gaps = flag_gaps(request.normalised, ticket, llm, system_context)
     return PipelineResult(
         original=request.original,
         normalised=request.normalised,

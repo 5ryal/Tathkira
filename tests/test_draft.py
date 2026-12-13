@@ -254,3 +254,52 @@ def test_extra_keys_are_ignored() -> None:
         description="Users cannot reset their password.",
         acceptance_criteria=["Link works.", "Expired link errors."],
     )
+
+
+# --- System context (specs/system_context/SPEC.md) -------------------------
+
+PROMPT_WITH_CONTEXT = (
+    "You are a requirements analyst. Convert the following informal Arabic "
+    "request into a developer ticket in formal, everyday developer English. "
+    "Return only JSON with keys: title (one short line), description "
+    "(2-3 sentences), acceptance_criteria (2-5 testable statements). "
+    "If a detail is vague but its meaning can be reasonably inferred, include "
+    "your interpretation. If a detail is too vague to interpret, leave it out. "
+    "Use this background on the system the ticket is for, so the ticket fits "
+    "its features, terms and technology. System context:   نظام حجز  Django app \n"
+    "Request: ابي صفحة login جديدة"
+)
+
+
+def test_prompt_unchanged_when_context_is_none() -> None:
+    """Passing system_context=None sends the original prompt."""
+    llm, prompts = _capturing_llm(VALID_REPLY)
+
+    draft_ticket("ابي صفحة login جديدة", llm, system_context=None)
+
+    assert prompts == [EXPECTED_PROMPT]
+
+
+def test_prompt_unchanged_when_context_is_blank() -> None:
+    """A whitespace-only system context is treated as no context."""
+    llm, prompts = _capturing_llm(VALID_REPLY)
+
+    draft_ticket("ابي صفحة login جديدة", llm, system_context="  \n ")
+
+    assert prompts == [EXPECTED_PROMPT]
+
+
+def test_prompt_contains_context_block_as_written() -> None:
+    """The context block sits right before "Request:" with the context unaltered."""
+    llm, prompts = _capturing_llm(VALID_REPLY)
+
+    draft_ticket("ابي صفحة login جديدة", llm, system_context="  نظام حجز  Django app ")
+
+    assert prompts == [PROMPT_WITH_CONTEXT]
+
+
+def test_context_does_not_rescue_invalid_reply() -> None:
+    """With a context, an invalid reply is still rejected."""
+    with pytest.raises(ValueError) as excinfo:
+        draft_ticket("ابي تقرير", _fake_llm("not json"), system_context="Booking app")
+    assert str(excinfo.value) == "invalid llm reply"

@@ -21,8 +21,14 @@ _INSTRUCTION = (
     'copied from the request), "requirement" (the exact acceptance criterion '
     'it produced, or "" if unclear), "note" (short English explanation)}]}. '
     "Return at most 5 gaps, or an empty list if the request is clear. "
-    "Request: "
 )
+
+_CONTEXT_BLOCK = (
+    "Do not flag phrases that this background on the system already explains. "
+    "System context: {context}\n"
+)
+
+_REQUEST_LABEL = "Request: "
 
 
 @dataclass
@@ -35,15 +41,24 @@ class Gap:
     note: str
 
 
-def flag_gaps(normalised: str, ticket: Ticket, llm: Callable[[str], str]) -> list[Gap]:
+def flag_gaps(
+    normalised: str,
+    ticket: Ticket,
+    llm: Callable[[str], str],
+    system_context: str | None = None,
+) -> list[Gap]:
     """Flag vague phrases in a request using the given llm function."""
-    return _parse_gaps(llm(_build_prompt(normalised, ticket)), normalised, ticket)
+    prompt = _build_prompt(normalised, ticket, system_context)
+    return _parse_gaps(llm(prompt), normalised, ticket)
 
 
-def _build_prompt(normalised: str, ticket: Ticket) -> str:
-    """Build the review instruction with the request and the ticket as JSON."""
+def _build_prompt(normalised: str, ticket: Ticket, system_context: str | None = None) -> str:
+    """Build the review instruction with optional system context, request and ticket."""
     ticket_json = json.dumps(asdict(ticket), ensure_ascii=False)
-    return f"{_INSTRUCTION}{normalised}\nTicket: {ticket_json}"
+    block = ""
+    if system_context is not None and system_context.strip():
+        block = _CONTEXT_BLOCK.format(context=system_context)
+    return f"{_INSTRUCTION}{block}{_REQUEST_LABEL}{normalised}\nTicket: {ticket_json}"
 
 
 def _parse_gaps(reply: str, normalised: str, ticket: Ticket) -> list[Gap]:

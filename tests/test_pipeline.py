@@ -139,3 +139,42 @@ def test_pipeline_saves_nothing(tmp_path, monkeypatch) -> None:
     run_pipeline(REQUEST, llm)
 
     assert not (tmp_path / "tathkira.db").exists()
+
+
+# --- System context (specs/system_context/SPEC.md) -------------------------
+
+
+def test_system_context_reaches_both_llm_calls() -> None:
+    """run_pipeline passes the system context to the draft and the gap prompts."""
+    llm, prompts = _scripted_llm([DRAFT_REPLY, GAPS_REPLY])
+
+    run_pipeline(REQUEST, llm, system_context="تطبيق حجوزات Django")
+
+    assert len(prompts) == 2
+    assert (
+        "so the ticket fits its features, terms and technology. "
+        "System context: تطبيق حجوزات Django\nRequest: "
+    ) in prompts[0]
+    assert (
+        "already explains. System context: تطبيق حجوزات Django\nRequest: "
+    ) in prompts[1]
+
+
+def test_no_system_context_leaves_prompts_without_block() -> None:
+    """Without a system context neither prompt mentions it."""
+    llm, prompts = _scripted_llm([DRAFT_REPLY, GAPS_REPLY])
+
+    run_pipeline(REQUEST, llm)
+
+    assert all("System context:" not in prompt for prompt in prompts)
+
+
+def test_system_context_does_not_skip_empty_request_check() -> None:
+    """An empty request still fails before the llm when a context is given."""
+    llm, prompts = _counting_llm()
+
+    with pytest.raises(ValueError) as excinfo:
+        run_pipeline("  ", llm, system_context="Booking app")
+
+    assert str(excinfo.value) == "empty request"
+    assert prompts == []

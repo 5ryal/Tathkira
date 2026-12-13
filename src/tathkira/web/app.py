@@ -12,17 +12,36 @@ from tathkira.agent.draft import Ticket
 from tathkira.agent.flag_gaps import Gap
 from tathkira.agent.llm import call_gemini
 from tathkira.pipeline import PipelineResult, run_pipeline
-from tathkira.storage.db import DEFAULT_PATH, init_db, list_tickets, save_ticket
+from tathkira.storage.db import (
+    DEFAULT_PATH,
+    create_system,
+    get_system,
+    init_db,
+    list_systems,
+    list_tickets,
+    save_ticket,
+    update_system,
+)
 
 _STATIC_DIR = Path(__file__).parent / "static"
 _INVALID_TICKET = "invalid ticket"
 _LLM_UNAVAILABLE = "LLM unavailable, try again"
+_INVALID_SYSTEM = "invalid system"
+_SYSTEM_NOT_FOUND = "system not found"
 
 
 class DraftRequest(BaseModel):
     """Request body for the draft endpoint."""
 
     text: str
+    system_id: int | None = None
+
+
+class SystemBody(BaseModel):
+    """Request body for creating or updating a system."""
+
+    name: str
+    context: str
 
 
 class TicketBody(BaseModel):
@@ -49,6 +68,8 @@ class SaveRequest(BaseModel):
     ticket: TicketBody
     gaps: list[GapBody]
     edited: bool
+    system_id: int | None = None
+    system_context: str | None = None
 
 
 def get_llm() -> Callable[[str], str]:
@@ -77,19 +98,49 @@ def read_index() -> FileResponse:
     return FileResponse(_STATIC_DIR / "index.html")
 
 
+@app.get("/api/systems")
+def read_systems(db_path: str = Depends(get_db_path)) -> list[dict]:
+    """Return all saved systems ordered by name."""
+    return list_systems(db_path)
+
+
+@app.post("/api/systems", status_code=201)
+def add_system(body: SystemBody, db_path: str = Depends(get_db_path)) -> dict:
+    """Save a new system and return its id."""
+    try:
+        system_id = create_system(db_path, body.name, body.context)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=_INVALID_SYSTEM) from exc
+    return {"id": system_id}
+
+
+@app.put("/api/systems/{system_id}")
+def edit_system(system_id: int, body: SystemBody, db_path: str = Depends(get_db_path)) -> dict:
+    """Update a system's name and context and return its id."""
+    try:
+        update_system(db_path, system_id, body.name, body.context)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=_INVALID_SYSTEM) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=_SYSTEM_NOT_FOUND) from exc
+    return {"id": system_id}
+
+
 @app.post("/api/draft")
 def create_draft(
     body: DraftRequest,
     llm: Callable[[str], str] = Depends(get_llm),
+    db_path: str = Depends(get_db_path),
 ) -> dict:
     """Run the pipeline on a request and return the draft with its gaps."""
+    system_context = _lookup_system_context(db_path, body.system_id)
     try:
-        result = run_pipeline(body.text, llm)
+        result = run_pipeline(body.text, llm, system_context)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=503, detail=_LLM_UNAVAILABLE) from exc
-    return _draft_payload(result)
+    return _draft_payload(result, body.system_id, system_context)
 
 
 @app.post("/api/tickets", status_code=201)
@@ -105,8 +156,21 @@ def create_ticket(body: SaveRequest, db_path: str = Depends(get_db_path)) -> dic
     if not ticket.acceptance_criteria:
         raise HTTPException(status_code=400, detail=_INVALID_TICKET)
 
+    if body.system_id is None and body.system_context is not None:
+        raise HTTPException(status_code=400, detail=_INVALID_TICKET)
+    if body.system_id is not None and get_system(db_path, body.system_id) is None:
+        raise HTTPException(status_code=404, detail=_SYSTEM_NOT_FOUND)
+
     gaps = [Gap(**gap.model_dump()) for gap in body.gaps]
-    ticket_id = save_ticket(db_path, body.original, ticket, gaps, body.edited)
+    ticket_id = save_ticket(
+        db_path,
+        body.original,
+        ticket,
+        gaps,
+        body.edited,
+        system_id=body.system_id,
+        system_context=body.system_context,
+    )
     return {"id": ticket_id}
 
 
@@ -116,7 +180,21 @@ def read_tickets(db_path: str = Depends(get_db_path)) -> list[dict]:
     return list_tickets(db_path)
 
 
-def _draft_payload(result: PipelineResult) -> dict:
+def _lookup_system_context(db_path: str, system_id: int | None) -> str | None:
+    """Return the context of the chosen system, or None; 404 if it does not exist."""
+    if system_id is None:
+        return None
+    system = get_system(db_path, system_id)
+    if system is None:
+        raise HTTPException(status_code=404, detail=_SYSTEM_NOT_FOUND)
+    return system["context"]
+
+
+def _draft_payload(
+    result: PipelineResult,
+    system_id: int | None = None,
+    system_context: str | None = None,
+) -> dict:
     """Turn a pipeline result into the JSON the page expects."""
     return {
         "original": result.original,
@@ -135,4 +213,6 @@ def _draft_payload(result: PipelineResult) -> dict:
             }
             for gap in result.gaps
         ],
+        "system_id": system_id,
+        "system_context": system_context,
     }

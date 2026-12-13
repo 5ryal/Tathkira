@@ -16,8 +16,14 @@ _INSTRUCTION = (
     "(2-3 sentences), acceptance_criteria (2-5 testable statements). "
     "If a detail is vague but its meaning can be reasonably inferred, include "
     "your interpretation. If a detail is too vague to interpret, leave it out. "
-    "Request: "
 )
+
+_CONTEXT_BLOCK = (
+    "Use this background on the system the ticket is for, so the ticket fits "
+    "its features, terms and technology. System context: {context}\n"
+)
+
+_REQUEST_LABEL = "Request: "
 
 
 @dataclass
@@ -29,9 +35,21 @@ class Ticket:
     acceptance_criteria: list[str]
 
 
-def draft_ticket(normalised: str, llm: Callable[[str], str]) -> Ticket:
+def draft_ticket(
+    normalised: str,
+    llm: Callable[[str], str],
+    system_context: str | None = None,
+) -> Ticket:
     """Draft a ticket from a normalised request using the given llm function."""
-    return _parse_ticket(llm(_INSTRUCTION + normalised))
+    return _parse_ticket(llm(_build_prompt(normalised, system_context)))
+
+
+def _build_prompt(normalised: str, system_context: str | None) -> str:
+    """Build the draft prompt, adding the system context block when given."""
+    block = ""
+    if system_context is not None and system_context.strip():
+        block = _CONTEXT_BLOCK.format(context=system_context)
+    return f"{_INSTRUCTION}{block}{_REQUEST_LABEL}{normalised}"
 
 
 def _parse_ticket(reply: str) -> Ticket:

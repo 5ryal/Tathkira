@@ -221,3 +221,62 @@ def test_six_gaps_raises() -> None:
     with pytest.raises(ValueError) as excinfo:
         flag_gaps(REQUEST, TICKET, _fake_llm(reply))
     assert str(excinfo.value) == "invalid llm reply"
+
+# --- System context (specs/system_context/SPEC.md) -------------------------
+
+PROMPT_WITH_CONTEXT = (
+    "You are reviewing a developer ticket drafted from an informal Arabic "
+    "request. Find vague or ambiguous phrases in the request. For each one, "
+    'use kind "assumed" if the ticket includes a reasonable interpretation of '
+    'it, or "unclear" if it is too vague to interpret and the ticket leaves it '
+    'out. Return only JSON: {"gaps": [{"kind", "source_phrase" (exact words '
+    'copied from the request), "requirement" (the exact acceptance criterion '
+    'it produced, or "" if unclear), "note" (short English explanation)}]}. '
+    "Return at most 5 gaps, or an empty list if the request is clear. "
+    "Do not flag phrases that this background on the system already explains. "
+    "System context: Reset links expire after 10 minutes {by default}.\n"
+    "Request: ابي استرجع كلمة السر بسرعة\n"
+    'Ticket: {"title": "Restore the expired password reset link", '
+    '"description": "Users cannot reset their password. The link should stay '
+    'valid longer.", "acceptance_criteria": ["The reset link stays valid for '
+    '30 minutes.", "An expired link shows a clear error message."]}'
+)
+
+
+def test_prompt_unchanged_when_context_is_none() -> None:
+    """Passing system_context=None sends the original prompt."""
+    llm, prompts = _capturing_llm('{"gaps": []}')
+
+    flag_gaps(REQUEST, TICKET, llm, system_context=None)
+
+    assert prompts == [EXPECTED_PROMPT]
+
+
+def test_prompt_unchanged_when_context_is_blank() -> None:
+    """An empty system context is treated as no context."""
+    llm, prompts = _capturing_llm('{"gaps": []}')
+
+    flag_gaps(REQUEST, TICKET, llm, system_context="")
+
+    assert prompts == [EXPECTED_PROMPT]
+
+
+def test_prompt_contains_context_block_as_written() -> None:
+    """The context block sits right before "Request:" with the context unaltered."""
+    llm, prompts = _capturing_llm('{"gaps": []}')
+
+    flag_gaps(
+        REQUEST,
+        TICKET,
+        llm,
+        system_context="Reset links expire after 10 minutes {by default}.",
+    )
+
+    assert prompts == [PROMPT_WITH_CONTEXT]
+
+
+def test_context_does_not_rescue_invalid_reply() -> None:
+    """With a context, an invalid reply is still rejected."""
+    with pytest.raises(ValueError) as excinfo:
+        flag_gaps(REQUEST, TICKET, _fake_llm("not json"), system_context="Booking app")
+    assert str(excinfo.value) == "invalid llm reply"

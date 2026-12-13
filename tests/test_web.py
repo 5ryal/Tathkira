@@ -103,6 +103,8 @@ def test_draft_returns_ticket_and_gaps(tmp_path) -> None:
                 "note": "Treated as a 30 minute link lifetime.",
             }
         ],
+        "system_id": None,
+        "system_context": None,
     }
 
 
@@ -225,6 +227,217 @@ def test_save_with_empty_title_returns_400(tmp_path) -> None:
         "gaps": [],
         "edited": False,
     }
+
+    with _client(tmp_path, _scripted_llm([])) as client:
+        response = client.post("/api/tickets", json=body)
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "invalid ticket"}
+
+
+# --- Systems (specs/system_context/SPEC.md) --------------------------------
+
+SAVE_BODY = {
+    "original": "ابي استرجع كلمة السر بسرعة",
+    "ticket": {
+        "title": "Restore the expired password reset link",
+        "description": "The link should stay valid longer.",
+        "acceptance_criteria": [
+            "The reset link stays valid for 30 minutes.",
+            "An expired link shows a clear error message.",
+        ],
+    },
+    "gaps": [],
+    "edited": False,
+}
+
+
+def _capturing_scripted_llm(replies: list[str]) -> tuple[Callable[[str], str], list[str]]:
+    """Return a fake llm that replies in order, plus the prompts it saw."""
+    prompts: list[str] = []
+
+    def llm(prompt: str) -> str:
+        prompts.append(prompt)
+        return replies[len(prompts) - 1]
+
+    return llm, prompts
+
+
+def test_create_and_list_systems(tmp_path) -> None:
+    """Created systems are returned by GET, ordered by name."""
+    with _client(tmp_path, _scripted_llm([])) as client:
+        first = client.post("/api/systems", json={"name": "Payroll", "context": "Salaries."})
+        second = client.post("/api/systems", json={"name": "Auth", "context": "Login."})
+        listed = client.get("/api/systems")
+
+    assert first.status_code == 201
+    assert first.json() == {"id": 1}
+    assert second.json() == {"id": 2}
+    assert listed.status_code == 200
+    rows = listed.json()
+    assert [(r["id"], r["name"], r["context"]) for r in rows] == [
+        (2, "Auth", "Login."),
+        (1, "Payroll", "Salaries."),
+    ]
+
+
+def test_list_systems_empty(tmp_path) -> None:
+    """With no systems, GET returns an empty list."""
+    with _client(tmp_path, _scripted_llm([])) as client:
+        response = client.get("/api/systems")
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_create_invalid_system_returns_400(tmp_path) -> None:
+    """A blank name is a 400 with the spec's message."""
+    with _client(tmp_path, _scripted_llm([])) as client:
+        response = client.post("/api/systems", json={"name": "  ", "context": "Login."})
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "invalid system"}
+
+
+def test_create_system_with_long_context_returns_400(tmp_path) -> None:
+    """A context over 3000 characters is a 400."""
+    with _client(tmp_path, _scripted_llm([])) as client:
+        response = client.post("/api/systems", json={"name": "Auth", "context": "س" * 3001})
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "invalid system"}
+
+
+def test_update_system(tmp_path) -> None:
+    """PUT replaces the name and context and returns the id."""
+    with _client(tmp_path, _scripted_llm([])) as client:
+        client.post("/api/systems", json={"name": "Auth", "context": "Login."})
+        updated = client.put("/api/systems/1", json={"name": "Identity", "context": "SSO."})
+        listed = client.get("/api/systems")
+
+    assert updated.status_code == 200
+    assert updated.json() == {"id": 1}
+    row = listed.json()[0]
+    assert (row["name"], row["context"]) == ("Identity", "SSO.")
+
+
+def test_update_unknown_system_returns_404(tmp_path) -> None:
+    """PUT on an id that does not exist is a 404."""
+    with _client(tmp_path, _scripted_llm([])) as client:
+        response = client.put("/api/systems/7", json={"name": "Auth", "context": "Login."})
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "system not found"}
+
+
+def test_update_system_invalid_returns_400(tmp_path) -> None:
+    """PUT with a blank context is a 400."""
+    with _client(tmp_path, _scripted_llm([])) as client:
+        client.post("/api/systems", json={"name": "Auth", "context": "Login."})
+        response = client.put("/api/systems/1", json={"name": "Auth", "context": ""})
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "invalid system"}
+
+
+def test_draft_with_system_uses_its_context(tmp_path) -> None:
+    """A draft with a system_id sends its context to both prompts and returns it."""
+    llm, prompts = _capturing_scripted_llm([DRAFT_REPLY, GAPS_REPLY])
+
+    with _client(tmp_path, llm) as client:
+        client.post("/api/systems", json={"name": "Auth", "context": "تطبيق Django"})
+        response = client.post("/api/draft", json={"text": REQUEST, "system_id": 1})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["system_id"] == 1
+    assert body["system_context"] == "تطبيق Django"
+    assert len(prompts) == 2
+    assert "System context: تطبيق Django\nRequest: " in prompts[0]
+    assert "System context: تطبيق Django\nRequest: " in prompts[1]
+
+
+def test_draft_with_null_system_id_has_no_context(tmp_path) -> None:
+    """system_id null behaves like no system."""
+    llm, prompts = _capturing_scripted_llm([DRAFT_REPLY, GAPS_REPLY])
+
+    with _client(tmp_path, llm) as client:
+        response = client.post("/api/draft", json={"text": REQUEST, "system_id": None})
+
+    assert response.status_code == 200
+    assert response.json()["system_id"] is None
+    assert response.json()["system_context"] is None
+    assert all("System context:" not in prompt for prompt in prompts)
+
+
+def test_draft_with_unknown_system_returns_404(tmp_path) -> None:
+    """A draft with a system_id that does not exist is a 404 and calls no llm."""
+    llm, prompts = _capturing_scripted_llm([DRAFT_REPLY, GAPS_REPLY])
+
+    with _client(tmp_path, llm) as client:
+        response = client.post("/api/draft", json={"text": REQUEST, "system_id": 5})
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "system not found"}
+    assert prompts == []
+
+
+def test_ticket_saved_with_system_is_listed_with_its_name(tmp_path) -> None:
+    """A ticket saved with a system comes back with its id, name and context."""
+    body = {**SAVE_BODY, "system_id": 1, "system_context": "Login."}
+
+    with _client(tmp_path, _scripted_llm([])) as client:
+        client.post("/api/systems", json={"name": "Auth", "context": "Login."})
+        saved = client.post("/api/tickets", json=body)
+        listed = client.get("/api/tickets")
+
+    assert saved.status_code == 201
+    row = listed.json()[0]
+    assert row["system_id"] == 1
+    assert row["system_name"] == "Auth"
+    assert row["system_context"] == "Login."
+
+
+def test_ticket_saved_without_system_has_null_fields(tmp_path) -> None:
+    """A ticket saved without system fields lists them as null."""
+    with _client(tmp_path, _scripted_llm([])) as client:
+        client.post("/api/tickets", json=SAVE_BODY)
+        row = client.get("/api/tickets").json()[0]
+
+    assert row["system_id"] is None
+    assert row["system_name"] is None
+    assert row["system_context"] is None
+
+
+def test_ticket_with_unknown_system_returns_404(tmp_path) -> None:
+    """Saving a ticket with a system_id that does not exist is a 404 and saves nothing."""
+    body = {**SAVE_BODY, "system_id": 3, "system_context": "Login."}
+
+    with _client(tmp_path, _scripted_llm([])) as client:
+        response = client.post("/api/tickets", json=body)
+        listed = client.get("/api/tickets")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "system not found"}
+    assert listed.json() == []
+
+
+def test_ticket_with_context_but_no_system_returns_400(tmp_path) -> None:
+    """A system_context without a system_id is rejected and nothing is saved."""
+    body = {**SAVE_BODY, "system_id": None, "system_context": "Login."}
+
+    with _client(tmp_path, _scripted_llm([])) as client:
+        response = client.post("/api/tickets", json=body)
+        listed = client.get("/api/tickets")
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "invalid ticket"}
+    assert listed.json() == []
+
+
+def test_ticket_with_context_and_missing_system_id_returns_400(tmp_path) -> None:
+    """Leaving system_id out while sending a context is also rejected."""
+    body = {**SAVE_BODY, "system_context": "Login."}
 
     with _client(tmp_path, _scripted_llm([])) as client:
         response = client.post("/api/tickets", json=body)
