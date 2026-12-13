@@ -5,7 +5,7 @@ from typing import Callable, Iterator
 
 from fastapi.testclient import TestClient
 
-from tathkira.web.app import app, get_db_path, get_llm
+from tathkira.web.app import app, get_db_path, get_llm, get_seed_path
 
 REQUEST = "  ابي  أسترجع كلمة السر بسرعة ١٠ ثواني  "
 
@@ -55,12 +55,14 @@ def _client(tmp_path, llm: Callable[[str], str]) -> Iterator[TestClient]:
     """Yield a client wired to the fake llm and a temporary database."""
     app.dependency_overrides[get_db_path] = lambda: str(tmp_path / "tickets.db")
     app.dependency_overrides[get_llm] = lambda: llm
+    app.dependency_overrides[get_seed_path] = lambda: str(tmp_path / "no_seed.json")
     try:
         with TestClient(app) as client:
             yield client
     finally:
         app.dependency_overrides.pop(get_db_path, None)
         app.dependency_overrides.pop(get_llm, None)
+        app.dependency_overrides.pop(get_seed_path, None)
 
 
 def test_index_returns_html(tmp_path) -> None:
@@ -485,3 +487,31 @@ def test_index_does_not_use_inner_html(tmp_path) -> None:
 
     assert "innerHTML" not in page
     assert "textContent" in page
+
+
+def test_startup_seeds_systems_from_seed_file(tmp_path) -> None:
+    """On startup the app seeds the systems in the seed file into the database."""
+    seed = tmp_path / "systems.json"
+    seed.write_text('[{"name": "Mashtal", "context": "Plant shop app."}]', encoding="utf-8")
+    app.dependency_overrides[get_db_path] = lambda: str(tmp_path / "tickets.db")
+    app.dependency_overrides[get_seed_path] = lambda: str(seed)
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/systems")
+    finally:
+        app.dependency_overrides.pop(get_db_path, None)
+        app.dependency_overrides.pop(get_seed_path, None)
+
+    assert response.status_code == 200
+    assert [(r["id"], r["name"], r["context"]) for r in response.json()] == [
+        (1, "Mashtal", "Plant shop app."),
+    ]
+
+
+def test_default_seed_path_is_the_project_seed_file() -> None:
+    """get_seed_path points at seed/systems.json in the project root, whatever the cwd."""
+    from pathlib import Path
+
+    expected = Path(__file__).resolve().parents[1] / "seed" / "systems.json"
+    assert Path(get_seed_path()) == expected
+    assert Path(get_seed_path()).is_file()

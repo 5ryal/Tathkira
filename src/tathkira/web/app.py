@@ -22,8 +22,10 @@ from tathkira.storage.db import (
     save_ticket,
     update_system,
 )
+from tathkira.storage.seed import seed_systems
 
 _STATIC_DIR = Path(__file__).parent / "static"
+_SEED_PATH = Path(__file__).resolve().parents[3] / "seed" / "systems.json"
 _INVALID_TICKET = "invalid ticket"
 _LLM_UNAVAILABLE = "LLM unavailable, try again"
 _INVALID_SYSTEM = "invalid system"
@@ -82,10 +84,18 @@ def get_db_path() -> str:
     return DEFAULT_PATH
 
 
+def get_seed_path() -> str:
+    """Return the path of the project's seed/systems.json."""
+    return str(_SEED_PATH)
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    """Create the tickets table when the app starts."""
-    init_db(application.dependency_overrides.get(get_db_path, get_db_path)())
+    """Create the tables and seed the demo systems when the app starts."""
+    overrides = application.dependency_overrides
+    db_path = overrides.get(get_db_path, get_db_path)()
+    init_db(db_path)
+    seed_systems(db_path, overrides.get(get_seed_path, get_seed_path)())
     yield
 
 
