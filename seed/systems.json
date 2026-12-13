@@ -1,0 +1,6 @@
+[
+  {
+    "name": "Mashtal",
+    "context": "Mashtal is an Arabic-first mobile app for buying plants and caring for them, used in Saudi Arabia.\n\nUsers:\n- Customers: browse plants, add to cart, order, and get care reminders.\n- Nursery owners (مشتل): list their plants, manage stock and handle orders.\n- Admin: approves nurseries and handles complaints.\n\nPlatforms: iOS and Android mobile app, plus a web dashboard for nursery owners.\n\nTech stack: Flutter app, Firebase Authentication, Cloud Firestore, Firebase Cloud Messaging for notifications.\n\nExisting features:\n- Login with phone number and SMS OTP (no email or passwords).\n- Plant catalogue with search and filters (price, size, indoor/outdoor).\n- Cart and checkout with Mada and Apple Pay.\n- Order tracking: placed, preparing, out for delivery, delivered.\n- Care reminders for watering, sent as push notifications.\n\nBusiness rules:\n- Delivery only inside Riyadh for now.\n- Nursery owners must be approved by an admin before selling.\n- Orders can be cancelled only before \"preparing\".\n\nTerms:\n- مشتل = nursery (a seller)\n- سقاية = watering\n- طلب = order"
+  }
+]
