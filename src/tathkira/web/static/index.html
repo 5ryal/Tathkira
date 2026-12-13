@@ -35,7 +35,7 @@
     margin-bottom: 20px;
   }
   label { display: block; margin-bottom: 14px; font-size: 13px; font-weight: 600; color: var(--muted); }
-  input, textarea {
+  input, textarea, select {
     display: block;
     width: 100%;
     margin-top: 6px;
@@ -48,7 +48,7 @@
     font-weight: 400;
   }
   textarea { resize: vertical; }
-  input:focus, textarea:focus, button:focus-visible {
+  input:focus, textarea:focus, select:focus, button:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
@@ -100,6 +100,17 @@
     text-transform: uppercase;
   }
   .criteria { margin: 8px 0 0; padding-left: 18px; font-size: 14px; color: #3c3a36; }
+  #systems-list { margin: 0 0 16px; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 8px; }
+  #systems-list button { padding: 6px 12px; font-weight: 500; }
+  #systems-list button.current { background: var(--accent); color: #fff; }
+  #systems-list .empty { color: var(--muted); font-size: 14px; }
+  .status { margin: 10px 0 0; font-weight: 600; color: var(--accent); }
+  .status.failed { color: var(--danger); }
+  #review-system { margin: 0 0 14px; font-size: 14px; color: var(--muted); }
+  .ticket-system { margin-top: 4px; font-size: 13px; color: var(--muted); }
+  details { margin-top: 6px; font-size: 13px; }
+  summary { cursor: pointer; color: var(--accent); }
+  .context-text { margin-top: 6px; white-space: pre-wrap; color: #3c3a36; }
 </style>
 </head>
 <body>
@@ -107,8 +118,29 @@
   <h1>Tathkira</h1>
   <p class="sub">Turn an informal Arabic request into a developer ticket. Nothing is saved until you approve it.</p>
 
+  <section id="systems-section" class="panel">
+    <h2>Systems</h2>
+    <ul id="systems-list"></ul>
+    <form id="system-form">
+      <label for="system-name">Name
+        <input id="system-name" type="text" maxlength="100">
+      </label>
+      <label for="system-context">Context
+        <textarea id="system-context" rows="4" maxlength="3000" dir="auto"></textarea>
+      </label>
+      <div class="row">
+        <button id="system-save" type="submit">Save</button>
+        <button id="system-new" type="button" class="secondary">New system</button>
+      </div>
+      <p id="system-status" class="status" hidden></p>
+    </form>
+  </section>
+
   <section class="panel">
     <h2>1. Request</h2>
+    <label for="system-select">System
+      <select id="system-select"></select>
+    </label>
     <label for="request">What do you need?</label>
     <textarea id="request" dir="rtl" rows="4" placeholder="اكتب طلبك هنا"></textarea>
     <div class="row">
@@ -120,6 +152,7 @@
 
   <section id="review" class="panel" hidden>
     <h2>2. Review</h2>
+    <p id="review-system"></p>
     <label for="title">Title
       <input id="title" type="text">
     </label>
@@ -146,6 +179,8 @@
 <script>
   const el = (id) => document.getElementById(id);
   let draft = null;
+  let systems = [];
+  let editingSystemId = null;
 
   function showError(message) {
     el("error").textContent = message;
@@ -153,8 +188,12 @@
   }
 
   async function postJson(url, body) {
+    return sendJson("POST", url, body);
+  }
+
+  async function sendJson(method, url, body) {
     const response = await fetch(url, {
-      method: "POST",
+      method: method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
@@ -214,9 +253,116 @@
     return JSON.stringify(now) !== JSON.stringify(before);
   }
 
+  function systemName(systemId) {
+    const found = systems.find((system) => system.id === systemId);
+    return found ? found.name : "#" + systemId;
+  }
+
+  function showSystemStatus(message, failed) {
+    const status = el("system-status");
+    status.textContent = message;
+    status.classList.toggle("failed", Boolean(failed));
+    status.hidden = !message;
+  }
+
+  function renderSystemsList() {
+    const list = el("systems-list");
+    list.replaceChildren();
+    if (systems.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "empty";
+      empty.textContent = "No systems yet.";
+      list.appendChild(empty);
+      return;
+    }
+    for (const system of systems) {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "secondary";
+      if (system.id === editingSystemId) button.classList.add("current");
+      button.textContent = system.name;
+      button.addEventListener("click", () => editSystem(system));
+      item.appendChild(button);
+      list.appendChild(item);
+    }
+  }
+
+  function renderSystemSelect() {
+    const select = el("system-select");
+    const chosen = select.value;
+    select.replaceChildren();
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = "No system";
+    select.appendChild(none);
+    for (const system of systems) {
+      const option = document.createElement("option");
+      option.value = String(system.id);
+      option.textContent = system.name;
+      select.appendChild(option);
+    }
+    select.value = systems.some((system) => String(system.id) === chosen) ? chosen : "";
+  }
+
+  async function loadSystems() {
+    try {
+      const response = await fetch("/api/systems");
+      if (!response.ok) throw new Error("Request failed");
+      systems = await response.json();
+      renderSystemsList();
+      renderSystemSelect();
+    } catch (error) {
+      showSystemStatus("Could not load systems.", true);
+    }
+  }
+
+  function editSystem(system) {
+    editingSystemId = system.id;
+    el("system-name").value = system.name;
+    el("system-context").value = system.context;
+    showSystemStatus("");
+    renderSystemsList();
+  }
+
+  function newSystem() {
+    editingSystemId = null;
+    el("system-name").value = "";
+    el("system-context").value = "";
+    showSystemStatus("");
+    renderSystemsList();
+  }
+
+  async function saveSystem(event) {
+    event.preventDefault();
+    showSystemStatus("");
+    el("system-save").disabled = true;
+    const body = { name: el("system-name").value, context: el("system-context").value };
+    try {
+      if (editingSystemId === null) {
+        const data = await sendJson("POST", "/api/systems", body);
+        editingSystemId = data.id;
+      } else {
+        await sendJson("PUT", "/api/systems/" + editingSystemId, body);
+      }
+      await loadSystems();
+      showSystemStatus("Saved");
+    } catch (error) {
+      showSystemStatus(error.message, true);
+    } finally {
+      el("system-save").disabled = false;
+    }
+  }
+
+  function selectedSystemId() {
+    const value = el("system-select").value;
+    return value === "" ? null : Number(value);
+  }
+
   function closeReview() {
     draft = null;
     el("review").hidden = true;
+    el("review-system").textContent = "";
     el("title").value = "";
     el("description").value = "";
     el("criteria").value = "";
@@ -227,8 +373,13 @@
     showError("");
     el("generate").disabled = true;
     try {
-      const data = await postJson("/api/draft", { text: el("request").value });
+      const data = await postJson("/api/draft", {
+        text: el("request").value,
+        system_id: selectedSystemId(),
+      });
       draft = data;
+      el("review-system").textContent =
+        "System: " + (data.system_id === null ? "none" : systemName(data.system_id));
       el("title").value = data.ticket.title;
       el("description").value = data.ticket.description;
       el("criteria").value = data.ticket.acceptance_criteria.join("\n");
@@ -250,6 +401,8 @@
         ticket: currentTicket(),
         gaps: draft.gaps,
         edited: isEdited(),
+        system_id: draft.system_id,
+        system_context: draft.system_context,
       });
       closeReview();
       await loadTickets();
@@ -295,6 +448,24 @@
     meta.textContent = row.gaps.length + " gap(s) · " + row.created_at;
     item.appendChild(meta);
 
+    const system = document.createElement("div");
+    system.className = "ticket-system";
+    system.textContent = row.system_name ? "System: " + row.system_name : "No system";
+    item.appendChild(system);
+
+    if (row.system_context !== null && row.system_context !== undefined) {
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "Show context";
+      details.appendChild(summary);
+      const context = document.createElement("div");
+      context.className = "context-text";
+      context.dir = "auto";
+      context.textContent = row.system_context;
+      details.appendChild(context);
+      item.appendChild(details);
+    }
+
     return item;
   }
 
@@ -323,6 +494,9 @@
   el("generate").addEventListener("click", generate);
   el("approve").addEventListener("click", approve);
   el("reject").addEventListener("click", reject);
+  el("system-form").addEventListener("submit", saveSystem);
+  el("system-new").addEventListener("click", newSystem);
+  loadSystems();
   loadTickets();
 </script>
 </body>

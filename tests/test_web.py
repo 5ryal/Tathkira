@@ -444,3 +444,44 @@ def test_ticket_with_context_and_missing_system_id_returns_400(tmp_path) -> None
 
     assert response.status_code == 400
     assert response.json() == {"detail": "invalid ticket"}
+
+
+PAGE_IDS = [
+    "systems-section",
+    "system-form",
+    "system-name",
+    "system-context",
+    "system-save",
+    "system-new",
+    "system-select",
+    "review-system",
+]
+
+
+def test_index_contains_system_context_ids(tmp_path) -> None:
+    """GET / serves a page with every element id from SPEC 009."""
+    with _client(tmp_path, _scripted_llm([])) as client:
+        response = client.get("/")
+
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    for element_id in PAGE_IDS:
+        assert f'id="{element_id}"' in response.text, element_id
+
+
+def test_index_system_inputs_have_spec_limits(tmp_path) -> None:
+    """The system name and context inputs carry the SPEC's length limits."""
+    with _client(tmp_path, _scripted_llm([])) as client:
+        page = client.get("/").text
+
+    assert '<input id="system-name" type="text" maxlength="100">' in page
+    assert '<textarea id="system-context" rows="4" maxlength="3000" dir="auto">' in page
+
+
+def test_index_does_not_use_inner_html(tmp_path) -> None:
+    """The page builds all text with textContent, never innerHTML."""
+    with _client(tmp_path, _scripted_llm([])) as client:
+        page = client.get("/").text
+
+    assert "innerHTML" not in page
+    assert "textContent" in page
